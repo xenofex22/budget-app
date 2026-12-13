@@ -12,7 +12,8 @@ function formatMoney(value, currency) {
 }
 
 function dateOnly(date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const dubai = new Date(date.getTime() + 4 * 3600000);
+  return new Date(dubai.getUTCFullYear(), dubai.getUTCMonth(), dubai.getUTCDate());
 }
 
 function daysBetweenInclusive(start, end) {
@@ -83,7 +84,7 @@ function dedupeShortcutTransactions(items) {
 }
 
 function cycleForDate(value) {
-  const date = new Date(value);
+  const date = dateOnly(new Date(value));
   if (Number.isNaN(date.getTime())) return null;
 
   let year = date.getFullYear();
@@ -159,7 +160,7 @@ function downloadCycleCsv(cycle, items) {
 
 function getDecemberForecastAllowance(now = new Date()) {
   const period = getBudgetPeriod(now);
-  const calendarYear = now.getFullYear();
+  const calendarYear = dateOnly(now).getFullYear();
 
   // Until 26 December, use the same active salary-cycle month as Monthly Budget.
   // From 27 December onward getBudgetPeriod rolls to January, but the year-end
@@ -201,7 +202,7 @@ function getDecemberForecastAllowance(now = new Date()) {
     1,
     Math.ceil(
       (Date.UTC(target.getFullYear(), target.getMonth(), target.getDate()) -
-        Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) /
+        Date.UTC(dateOnly(now).getFullYear(), dateOnly(now).getMonth(), dateOnly(now).getDate())) /
         DAY_MS
     )
   );
@@ -220,7 +221,7 @@ function DailySpend({ onBack }) {
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("");
   const [occurredAt, setOccurredAt] = useState(
-    new Date().toISOString().slice(0, 10)
+    new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)
   );
   const [downloadedCycles, setDownloadedCycles] = useState(() => {
     try {
@@ -364,7 +365,7 @@ function DailySpend({ onBack }) {
           merchant,
           amount: Number(amount),
           currency,
-          occurredAt: new Date(`${occurredAt}T12:00:00`).toISOString(),
+          occurredAt: new Date(`${occurredAt}T12:00:00+04:00`).toISOString(),
         }),
       });
       if (!response.ok) throw new Error("Could not add transaction");
@@ -528,7 +529,7 @@ function DailySpend({ onBack }) {
     .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0));
 
   const largestCompletedTransactions = completedWindowTransactions.slice(0, 10);
-  const yearEnd = new Date(now.getFullYear(), 11, 27);
+  const yearEnd = new Date(today.getFullYear(), 11, 27);
   const daysRemaining = daysBetweenInclusive(today, yearEnd);
   const projectedAdditionalSaving =
     (dailyAllowance - forecastAverage) * daysRemaining;
@@ -539,6 +540,8 @@ function DailySpend({ onBack }) {
       ? sum + Number(item.amount || 0)
       : sum;
   }, 0);
+
+  const futureSpend = dailyTransactions.filter(item => dateOnly(new Date(item.occurredAt)) > today).reduce((sum,item)=>sum+Number(item.amount || 0),0);
 
   const counts = {
     pending: analysisTransactions.filter((item) => !item.classification || item.classification === "pending").length,
@@ -661,6 +664,7 @@ function DailySpend({ onBack }) {
           </div>
           <div className="mt-2 text-xs font-semibold text-gray-500">
             Today is not included in the completed-day average yet.
+            {futureSpend > 0 && <span className="block mt-2">Future-dated spend: {formatMoney(futureSpend, currency)}</span>}
           </div>
         </div>
 
