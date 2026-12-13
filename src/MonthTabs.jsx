@@ -10,8 +10,11 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend, onSelectYear })
   const [monthlyData, setMonthlyData] = useState(() => loadPlanningMonths(localStorage, selectedYear));
   const label = month => monthLabel(month, selectedYear);
 
+  const savedView = React.useRef(monthlyData);
   useEffect(() => {
-    persistPlanningMonths(localStorage, monthlyData, selectedYear);
+    const changed = Object.fromEntries(Object.entries(monthlyData).filter(([key, value]) => value !== savedView.current[key]));
+    if (Object.keys(changed).length) persistPlanningMonths(localStorage, changed, selectedYear);
+    savedView.current = monthlyData;
   }, [monthlyData, selectedYear]);
 
   const calculateDaysLeft = month => daysUntilBudgetCutoff(month);
