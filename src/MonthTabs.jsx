@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { getBudgetPeriod } from "./budgetPeriod";
-import { monthKey, monthParts, monthLabel, loadPlanningMonths, persistPlanningMonths, daysUntilBudgetCutoff, carryPlan } from "./monthlyPlanning.mjs";
+import { monthKey, monthParts, monthLabel, loadPlanningMonths, persistPlanningMonths, daysUntilBudgetCutoff, carryPlan, readYear } from "./monthlyPlanning.mjs";
 
 function MonthTabs({ handleBack, selectedYear, onOpenDailySpend, onSelectYear }) {
   const budgetPeriod = getBudgetPeriod();
@@ -42,15 +42,16 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend, onSelectYear })
   const handleDeleteExpense = (month,index) => setMonthlyData(prev=>({
     ...prev,[month]:{...prev[month],expenses:prev[month].expenses.filter((_,i)=>i!==index)}
   }));
-  const handleForecastChange = (month,field,value) => setMonthlyData(prev=>({
-    ...prev,[month]:{...prev[month],[field]:parseFloat(value)||0}
-  }));
+  const handleForecastChange = (month,field,value) => setMonthlyData(prev=>{
+    const next={...prev,[month]:{...prev[month],[field]:parseFloat(value)||0}};
+    return next;
+  });
   const copyPreviousPlan = () => {
     const p=monthParts(selectedMonth);
     const priorKey=monthKey(p.year,p.index-1);
     let prior=monthlyData[priorKey];
     if(!prior) {
-      prior=loadPlanningMonths(localStorage,p.year-1)[priorKey];
+      prior=readYear(localStorage,p.year-1).December;
     }
     if(!prior || !window.confirm("Copy missing expense rows and forecast fields from "+monthLabel(priorKey,selectedYear)+"? Existing amounts and actuals will be kept.")) return;
     setMonthlyData(prev=>({...prev,[selectedMonth]:carryPlan(prior,prev[selectedMonth])}));
