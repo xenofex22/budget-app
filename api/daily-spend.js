@@ -153,6 +153,46 @@ module.exports = async function handler(req, res) {
     }
 
     if (req.method === "PATCH") {
+      if (req.body?.action === "edit-date") {
+        const id = cleanText(req.body.id, 80);
+        const date = req.body.date;
+        if (!id || typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          return res.status(400).json({ error: "A valid transaction date is required" });
+        }
+        const midnight = new Date(date + "T00:00:00.000Z");
+        if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== date) {
+          return res.status(400).json({ error: "Invalid calendar date" });
+        }
+        // Atomic in-place update: no delete/reinsert of the transaction list.
+        // Retain the original timestamp for SMS deduplication and auditing.
+        const script = `
+          local rows = redis.call('LRANGE', KEYS[1], 0, -1)
+          local changed = 0
+          for i, raw in ipairs(rows) do
+            local ok, item = pcall(cjson.decode, raw)
+            if ok and type(item) == 'table' and item.id == ARGV[1] then
+              if not item.originalOccurredAt then item.originalOccurredAt = item.occurredAt end
+              item.occurredAt = ARGV[2]
+              item.dateEditedAt = ARGV[3]
+              redis.call('LSET', KEYS[1], i - 1, cjson.encode(item))
+              changed = changed + 1
+            end
+          end
+          return changed
+        `;
+        const rows = await loadTransactions(username);
+        const current = rows.find(item => item.id === id);
+        if (!current) return res.status(404).json({ error: "Transaction not found" });
+        // Preserve the original Dubai time-of-day on the chosen calendar date.
+        const original = new Date(current.originalOccurredAt || current.occurredAt);
+        const shifted = new Date(original.getTime() + 4 * 3600000);
+        const time = Number.isFinite(shifted.getTime()) ? shifted.toISOString().slice(11, 23) : "12:00:00.000";
+        const updatedDate = new Date(new Date(date + "T" + time + "Z").getTime() - 4 * 3600000).toISOString();
+        const changed = await command("EVAL", script, "1", transactionsKey(username), id, updatedDate, new Date().toISOString());
+        if (!Number(changed)) return res.status(404).json({ error: "Transaction not found" });
+        return res.status(200).json({ ok: true, occurredAt: updatedDate });
+      }
+
       const id = cleanText(req.body?.id, 80);
       const classification = cleanText(req.body?.classification, 40).toLowerCase();
       const rememberMerchant = Boolean(req.body?.rememberMerchant);

@@ -12,7 +12,8 @@ function formatMoney(value, currency) {
 }
 
 function dateOnly(date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const dubai = new Date(date.getTime() + 4 * 3600000);
+  return new Date(dubai.getUTCFullYear(), dubai.getUTCMonth(), dubai.getUTCDate());
 }
 
 function daysBetweenInclusive(start, end) {
@@ -26,7 +27,7 @@ function normalizeDuplicateMerchant(value) {
 }
 
 function transactionTimestamp(item) {
-  const value = new Date(item.occurredAt || item.receivedAt || 0).getTime();
+  const value = new Date(item.originalOccurredAt || item.occurredAt || item.receivedAt || 0).getTime();
   return Number.isFinite(value) ? value : null;
 }
 
@@ -34,7 +35,7 @@ function dedupeShortcutTransactions(items) {
   const kept = [];
 
   [...items]
-    .sort((a, b) => (transactionTimestamp(a) || 0) - (transactionTimestamp(b) || 0))
+    .sort((a, b) => Number(Boolean(b.dateEditedAt)) - Number(Boolean(a.dateEditedAt)) || (transactionTimestamp(a) || 0) - (transactionTimestamp(b) || 0))
     .forEach((item) => {
       const time = transactionTimestamp(item);
       if (time == null) {
@@ -65,7 +66,7 @@ function dedupeShortcutTransactions(items) {
           return Math.abs(time - existingTime) <= 5 * 60 * 1000;
         }
 
-        const sameOccurredAt = String(existing.occurredAt || "") === String(item.occurredAt || "");
+        const sameOccurredAt = String(existing.originalOccurredAt || existing.occurredAt || "") === String(item.originalOccurredAt || item.occurredAt || "");
         const existingReceived = new Date(existing.receivedAt || 0).getTime();
         const itemReceived = new Date(item.receivedAt || 0).getTime();
         const receivedClose =
@@ -79,11 +80,11 @@ function dedupeShortcutTransactions(items) {
       if (!duplicate) kept.push(item);
     });
 
-  return kept.sort((a, b) => (transactionTimestamp(b) || 0) - (transactionTimestamp(a) || 0));
+  return kept.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
 }
 
 function cycleForDate(value) {
-  const date = new Date(value);
+  const date = dateOnly(new Date(value));
   if (Number.isNaN(date.getTime())) return null;
 
   let year = date.getFullYear();
@@ -159,7 +160,7 @@ function downloadCycleCsv(cycle, items) {
 
 function getDecemberForecastAllowance(now = new Date()) {
   const period = getBudgetPeriod(now);
-  const calendarYear = now.getFullYear();
+  const calendarYear = dateOnly(now).getFullYear();
 
   // Until 26 December, use the same active salary-cycle month as Monthly Budget.
   // From 27 December onward getBudgetPeriod rolls to January, but the year-end
@@ -201,7 +202,7 @@ function getDecemberForecastAllowance(now = new Date()) {
     1,
     Math.ceil(
       (Date.UTC(target.getFullYear(), target.getMonth(), target.getDate()) -
-        Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) /
+        Date.UTC(dateOnly(now).getFullYear(), dateOnly(now).getMonth(), dateOnly(now).getDate())) /
         DAY_MS
     )
   );
@@ -220,7 +221,7 @@ function DailySpend({ onBack }) {
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("");
   const [occurredAt, setOccurredAt] = useState(
-    new Date().toISOString().slice(0, 10)
+    new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)
   );
   const [downloadedCycles, setDownloadedCycles] = useState(() => {
     try {
@@ -230,6 +231,9 @@ function DailySpend({ onBack }) {
     }
   });
   const [visibleCount, setVisibleCount] = useState(50);
+  const [editingDate, setEditingDate] = useState(null);
+  const [dateBusy, setDateBusy] = useState(false);
+  const [dateError, setDateError] = useState("");
 
   let general = {};
   try {
@@ -294,6 +298,41 @@ function DailySpend({ onBack }) {
     };
   }, []);
 
+  function beginDateEdit(item) {
+    const stamp = new Date(item.occurredAt);
+    const date = Number.isFinite(stamp.getTime())
+      ? new Date(stamp.getTime() + 4 * 3600000).toISOString().slice(0, 10)
+      : new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10);
+    setDateError("");
+    setEditingDate({ id: item.id, date, merchant: item.merchant });
+  }
+
+  async function saveDateEdit(event) {
+    event.preventDefault();
+    if (!editingDate || dateBusy) return;
+    setDateBusy(true);
+    setDateError("");
+    try {
+      const response = await fetch("/api/daily-spend", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "edit-date", id: editingDate.id, date: editingDate.date }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not change date");
+      // A moved transaction changes the contents of any archived CSV.
+      setDownloadedCycles({});
+      localStorage.removeItem("dailySpendDownloadedCycles");
+      setEditingDate(null);
+      await load({ silent: true });
+    } catch (err) {
+      setDateError(err.message || "Could not change date");
+    } finally {
+      setDateBusy(false);
+    }
+  }
+
   async function classify(transaction, classification) {
     setError("");
     try {
@@ -326,7 +365,7 @@ function DailySpend({ onBack }) {
           merchant,
           amount: Number(amount),
           currency,
-          occurredAt: new Date(`${occurredAt}T12:00:00`).toISOString(),
+          occurredAt: new Date(`${occurredAt}T12:00:00+04:00`).toISOString(),
         }),
       });
       if (!response.ok) throw new Error("Could not add transaction");
@@ -490,7 +529,7 @@ function DailySpend({ onBack }) {
     .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0));
 
   const largestCompletedTransactions = completedWindowTransactions.slice(0, 10);
-  const yearEnd = new Date(now.getFullYear(), 11, 27);
+  const yearEnd = new Date(today.getFullYear(), 11, 27);
   const daysRemaining = daysBetweenInclusive(today, yearEnd);
   const projectedAdditionalSaving =
     (dailyAllowance - forecastAverage) * daysRemaining;
@@ -501,6 +540,8 @@ function DailySpend({ onBack }) {
       ? sum + Number(item.amount || 0)
       : sum;
   }, 0);
+
+  const futureSpend = dailyTransactions.filter(item => dateOnly(new Date(item.occurredAt)) > today).reduce((sum,item)=>sum+Number(item.amount || 0),0);
 
   const counts = {
     pending: analysisTransactions.filter((item) => !item.classification || item.classification === "pending").length,
@@ -543,6 +584,20 @@ function DailySpend({ onBack }) {
           Back to Monthly Budget
         </button>
       </div>
+
+      {editingDate && (
+        <form onSubmit={saveDateEdit} className="mb-6 rounded-2xl bg-white dark:bg-gray-800 p-5 shadow">
+          <h3 className="font-extrabold mb-2">Edit transaction date: {editingDate.merchant || "Purchase"}</h3>
+          <p className="text-sm mb-3 text-gray-500">Choose the budget date (Dubai time). Future dates are allowed. The original payment timestamp is retained.</p>
+          <label className="block font-semibold mb-2" htmlFor="editedSpendDate">Budget date</label>
+          <input id="editedSpendDate" type="date" required value={editingDate.date} onChange={e=>setEditingDate(prev=>({...prev,date:e.target.value}))} disabled={dateBusy} className="p-3 rounded-xl border" />
+          <div className="flex gap-2 mt-3">
+            <button type="submit" disabled={dateBusy} className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">{dateBusy ? "Saving…" : "Save date"}</button>
+            <button type="button" disabled={dateBusy} onClick={()=>setEditingDate(null)} className="px-4 py-2 rounded-xl bg-gray-100 font-bold">Cancel</button>
+          </div>
+          {dateError && <p role="alert" className="mt-2 text-red-600">{dateError}</p>}
+        </form>
+      )}
 
       {error && (
         <div className="mb-5 rounded-xl bg-red-50 p-4 font-semibold text-red-700">
@@ -609,6 +664,7 @@ function DailySpend({ onBack }) {
           </div>
           <div className="mt-2 text-xs font-semibold text-gray-500">
             Today is not included in the completed-day average yet.
+            {futureSpend > 0 && <span className="block mt-2">Future-dated spend: {formatMoney(futureSpend, currency)}</span>}
           </div>
         </div>
 
@@ -703,7 +759,8 @@ function DailySpend({ onBack }) {
                       {item.merchant || "Unknown merchant"}
                     </div>
                     <div className="mt-1 text-sm font-semibold text-gray-500">
-                      {new Date(item.occurredAt).toLocaleString()} · {item.source || "unknown source"}
+                      {new Date(item.occurredAt).toLocaleString("en-GB", {timeZone:"Asia/Dubai"})} · {item.source || "unknown source"}
+                      {item.originalOccurredAt && <span className="block text-xs">Original payment: {new Date(item.originalOccurredAt).toLocaleString("en-GB", {timeZone:"Asia/Dubai"})}</span>}
                     </div>
                     <div className="mt-2 text-2xl font-extrabold text-indigo-700 dark:text-indigo-300">
                       {formatMoney(item.amount, item.currency || currency)}
@@ -749,6 +806,7 @@ function DailySpend({ onBack }) {
                       >
                         Ignore
                       </button>
+                      <button type="button" onClick={()=>beginDateEdit(item)} className="px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 font-bold">Edit date</button>
                       <button
                         type="button"
                         onClick={() => deleteTransaction(item)}

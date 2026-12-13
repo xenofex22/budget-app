@@ -54,7 +54,7 @@ function isLikelyDuplicate(existing, candidate) {
   const sameMerchant = merchantKey(existing.merchant) === merchantKey(candidate.merchant);
   if (!sameAmount || !sameCurrency || !sameMerchant) return false;
 
-  const existingTime = new Date(existing.occurredAt || existing.receivedAt || 0).getTime();
+  const existingTime = new Date(existing.originalOccurredAt || existing.occurredAt || existing.receivedAt || 0).getTime();
   const candidateTime = new Date(candidate.occurredAt || candidate.receivedAt || 0).getTime();
   if (!Number.isFinite(existingTime) || !Number.isFinite(candidateTime)) return false;
 
