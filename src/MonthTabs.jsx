@@ -1,75 +1,23 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { getBudgetPeriod } from "./budgetPeriod";
+import { monthKey, monthParts, monthLabel, loadPlanningMonths, persistPlanningMonths, daysUntilBudgetCutoff, carryPlan, readYear } from "./monthlyPlanning.mjs";
 
-const months = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December"
-];
-
-function MonthTabs({ handleBack, selectedYear, onOpenDailySpend }) {
-  const now = new Date();
-  const budgetPeriod = getBudgetPeriod(now);
+function MonthTabs({ handleBack, selectedYear, onOpenDailySpend, onSelectYear }) {
+  const budgetPeriod = getBudgetPeriod();
   const defaultMonthIndex = selectedYear === budgetPeriod.year ? budgetPeriod.monthIndex : 0;
-
+  const months = useMemo(() => Array.from({length:13}, (_, i) => monthKey(selectedYear,i)), [selectedYear]);
   const [selectedMonth, setSelectedMonth] = useState(months[defaultMonthIndex]);
-  const [monthlyData, setMonthlyData] = useState({});
+  const [monthlyData, setMonthlyData] = useState(() => loadPlanningMonths(localStorage, selectedYear));
+  const label = month => monthLabel(month, selectedYear);
 
-  const storageKey = useMemo(() => `monthlyData_${selectedYear}`, [selectedYear]);
-
-  // Load data per year
+  const savedView = React.useRef(monthlyData);
   useEffect(() => {
-    const savedData = localStorage.getItem(storageKey);
-    if (savedData) {
-      try {
-        const parsed = JSON.parse(savedData);
-        setMonthlyData(parsed);
-      } catch {
-        const initialData = {};
-        months.forEach((m) => {
-          initialData[m] = { current: 0, expenses: [], income: 0, expense: 0 };
-        });
-        setMonthlyData(initialData);
-        localStorage.setItem(storageKey, JSON.stringify(initialData));
-      }
-    } else {
-      const initialData = {};
-      months.forEach((m) => {
-        initialData[m] = { current: 0, expenses: [], income: 0, expense: 0 };
-      });
-      setMonthlyData(initialData);
-      localStorage.setItem(storageKey, JSON.stringify(initialData));
-    }
-  }, [storageKey]);
+    const changed = Object.fromEntries(Object.entries(monthlyData).filter(([key, value]) => value !== savedView.current[key]));
+    if (Object.keys(changed).length) persistPlanningMonths(localStorage, changed, selectedYear);
+    savedView.current = monthlyData;
+  }, [monthlyData, selectedYear]);
 
-  // Reset selected month when year changes
-  useEffect(() => {
-    setSelectedMonth(months[defaultMonthIndex]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedYear]);
-
-  // Save data per year
-  useEffect(() => {
-    if (Object.keys(monthlyData).length > 0) {
-      localStorage.setItem(storageKey, JSON.stringify(monthlyData));
-    }
-  }, [monthlyData, storageKey]);
-
-  // ✅ Live countdown to 27th (salary day), from TODAY
-  const calculateDaysLeft = (month) => {
-    const today = new Date();
-    const thisYearNow = today.getFullYear();
-    const thisMonthIdx = today.getMonth();
-    const monthIndex = months.indexOf(month);
-
-    if (selectedYear < thisYearNow) return 1;
-    if (selectedYear === thisYearNow && monthIndex < thisMonthIdx) return 1;
-
-    const targetDate = new Date(selectedYear, monthIndex, 27);
-    if (today > targetDate) return 1;
-
-    const daysLeft = Math.ceil((targetDate - today) / (1000 * 60 * 60 * 24));
-    return daysLeft > 0 ? daysLeft : 1;
-  };
+  const calculateDaysLeft = month => daysUntilBudgetCutoff(month);
 
   const handleCurrentChange = (month, value) => {
     setMonthlyData((prev) => ({
@@ -81,185 +29,32 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend }) {
     }));
   };
 
-  // -------------------------------------------------
-  // HELPERS
-  // -------------------------------------------------
-
-  // Ensure upcoming months have at least N rows in expenses array
-  const ensureExpenseRowCountForward = (state, sourceMonth, minRows) => {
-    const sourceIndex = months.indexOf(sourceMonth);
-    const nextState = { ...state };
-
-    for (let i = sourceIndex + 1; i < months.length; i++) {
-      const m = months[i];
-      const md = nextState[m] || { current: 0, expenses: [], income: 0, expense: 0 };
-      const expenses = Array.isArray(md.expenses) ? [...md.expenses] : [];
-
-      while (expenses.length < minRows) {
-        expenses.push({ name: "", expected: 0, actual: 0 });
-      }
-
-      nextState[m] = { ...md, expenses };
-    }
-
-    return nextState;
-  };
-
-  // ✅ Smooth expense title propagation for a SINGLE row index
-  // Overwrite future month row title ONLY IF:
-  // - target title is empty, OR
-  // - target title equals previous title of the edited row (meaning it was auto-filled)
-  const propagateSingleExpenseTitleForward = (
-    prevState,
-    sourceMonth,
-    rowIndex,
-    newName,
-    prevName
-  ) => {
-    const sourceIndex = months.indexOf(sourceMonth);
-    const nextState = { ...prevState };
-
-    for (let i = sourceIndex + 1; i < months.length; i++) {
-      const m = months[i];
-      const md = nextState[m] || { current: 0, expenses: [], income: 0, expense: 0 };
-      const expenses = Array.isArray(md.expenses) ? [...md.expenses] : [];
-
-      // ensure row exists
-      while (expenses.length <= rowIndex) {
-        expenses.push({ name: "", expected: 0, actual: 0 });
-      }
-
-      const existingName = (expenses[rowIndex]?.name || "").toString();
-
-      if (existingName.trim() === "" || existingName === prevName) {
-        expenses[rowIndex] = { ...expenses[rowIndex], name: newName };
-        nextState[m] = { ...md, expenses };
-      }
-    }
-
-    return nextState;
-  };
-
-  // ✅ Smooth forecast propagation:
-  // overwrite future months only if they are 0 OR equal to the previous value of the edited month
-  const propagateForecastForward = (prevState, fromMonth, field, newValueNum, prevValueNum) => {
-    const fromIndex = months.indexOf(fromMonth);
-    const nextState = { ...prevState };
-
-    for (let i = fromIndex + 1; i < months.length; i++) {
-      const m = months[i];
-      const md = nextState[m] || { current: 0, expenses: [], income: 0, expense: 0 };
-      const existing = Number(md[field] || 0);
-
-      if (existing === 0 || existing === prevValueNum) {
-        nextState[m] = { ...md, [field]: newValueNum };
-      }
-    }
-
-    return nextState;
-  };
-
-  // -------------------------------------------------
-  // HANDLERS
-  // -------------------------------------------------
-
-  const handleExpenseChange = (month, index, field, value) => {
-    setMonthlyData((prev) => {
-      const monthData = prev[month] || { current: 0, expenses: [], income: 0, expense: 0 };
-      const oldExpenses = [...(monthData.expenses || [])];
-
-      const prevName = (oldExpenses[index]?.name || "").toString();
-
-      // update current month expense row
-      const updatedExpenses = [...oldExpenses];
-      updatedExpenses[index] = {
-        ...updatedExpenses[index],
-        [field]: value,
-      };
-
-      let nextState = {
-        ...prev,
-        [month]: {
-          ...monthData,
-          expenses: updatedExpenses,
-        },
-      };
-
-      // ✅ Ensure upcoming months have same number of rows (so titles copy to same row)
-      nextState = ensureExpenseRowCountForward(nextState, month, updatedExpenses.length);
-
-      // ✅ Smooth title propagation while typing
-      if (field === "name") {
-        const newName = (value || "").toString();
-        nextState = propagateSingleExpenseTitleForward(
-          nextState,
-          month,
-          index,
-          newName,
-          prevName
-        );
-      }
-
-      return nextState;
+  const handleExpenseChange = (month,index,field,value) => {
+    setMonthlyData(prev => {
+      const md=prev[month];
+      const expenses=md.expenses.map((row,i)=>i===index?{...row,[field]:value}:row);
+      return {...prev,[month]:{...md,expenses}};
     });
   };
-
-  const handleAddExpense = (month) => {
-    setMonthlyData((prev) => {
-      const monthData = prev[month] || { current: 0, expenses: [], income: 0, expense: 0 };
-      const updatedExpenses = [
-        ...(monthData.expenses || []),
-        { name: "", expected: 0, actual: 0 },
-      ];
-
-      let nextState = {
-        ...prev,
-        [month]: {
-          ...monthData,
-          expenses: updatedExpenses,
-        },
-      };
-
-      // ✅ make sure upcoming months also have the new empty row
-      nextState = ensureExpenseRowCountForward(nextState, month, updatedExpenses.length);
-
-      return nextState;
-    });
-  };
-
-  const handleDeleteExpense = (month, index) => {
-    const monthData = monthlyData[month] || {};
-    const updatedExpenses = [...(monthData.expenses || [])];
-    updatedExpenses.splice(index, 1);
-
-    setMonthlyData((prev) => ({
-      ...prev,
-      [month]: {
-        ...monthData,
-        expenses: updatedExpenses,
-      },
-    }));
-  };
-
-  const handleForecastChange = (month, field, value) => {
-    const newNum = parseFloat(value) || 0;
-
-    setMonthlyData((prev) => {
-      const baseMonth = prev[month] || { current: 0, expenses: [], income: 0, expense: 0 };
-      const prevNum = Number(baseMonth[field] || 0);
-
-      let nextState = {
-        ...prev,
-        [month]: {
-          ...baseMonth,
-          [field]: newNum,
-        },
-      };
-
-      nextState = propagateForecastForward(nextState, month, field, newNum, prevNum);
-
-      return nextState;
-    });
+  const handleAddExpense = month => setMonthlyData(prev=>({
+    ...prev,[month]:{...prev[month],expenses:[...prev[month].expenses,{name:"",expected:0,actual:0}]}
+  }));
+  const handleDeleteExpense = (month,index) => setMonthlyData(prev=>({
+    ...prev,[month]:{...prev[month],expenses:prev[month].expenses.filter((_,i)=>i!==index)}
+  }));
+  const handleForecastChange = (month,field,value) => setMonthlyData(prev=>{
+    const next={...prev,[month]:{...prev[month],[field]:parseFloat(value)||0}};
+    return next;
+  });
+  const copyPreviousPlan = () => {
+    const p=monthParts(selectedMonth);
+    const priorKey=monthKey(p.year,p.index-1);
+    let prior=monthlyData[priorKey];
+    if(!prior) {
+      prior=readYear(localStorage,p.year-1).December;
+    }
+    if(!prior || !window.confirm("Copy missing expense rows and forecast fields from "+monthLabel(priorKey,selectedYear)+"? Existing amounts and actuals will be kept.")) return;
+    setMonthlyData(prev=>({...prev,[selectedMonth]:carryPlan(prior,prev[selectedMonth])}));
   };
 
   const calculateRemainingBalance = (month) => {
@@ -268,7 +63,7 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend }) {
       (sum, e) => sum + parseFloat(e.expected || 0),
       0
     );
-    const currentBalance = monthData.current || 0;
+    const currentBalance = Number(monthData.current || 0);
     return currentBalance - totalExpected;
   };
 
@@ -280,8 +75,8 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend }) {
     let forecastBalance = currentBalance;
     for (let i = selectedIndex + 1; i <= targetIndex; i++) {
       const m = months[i];
-      const inc = monthlyData[m]?.income || 0;
-      const exp = monthlyData[m]?.expense || 0;
+      const inc = Number(monthlyData[m]?.income || 0);
+      const exp = Number(monthlyData[m]?.expense || 0);
       forecastBalance += inc - exp;
     }
 
@@ -323,6 +118,10 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend }) {
         <h2 className="text-2xl font-extrabold text-indigo-700 dark:text-indigo-300">
           Year: {selectedYear}
         </h2>
+        <div className="flex gap-2">
+          <button type="button" onClick={()=>onSelectYear(selectedYear-1)} className="px-3 py-2 rounded-xl bg-indigo-100 font-bold">‹ {selectedYear-1}</button>
+          <button type="button" onClick={()=>onSelectYear(selectedYear+1)} className="px-3 py-2 rounded-xl bg-indigo-100 font-bold">{selectedYear+1} ›</button>
+        </div>
         <button
           type="button"
           onClick={onOpenDailySpend}
@@ -344,13 +143,13 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend }) {
                 : "bg-indigo-100 text-gray-800 hover:bg-indigo-200"
             }`}
           >
-            {month}
+            {label(month)}
           </button>
         ))}
       </div>
 
       <h3 className="text-3xl font-bold mb-6 text-indigo-600 dark:text-indigo-400">
-        {selectedMonth} Budget
+        {label(selectedMonth)} Budget
       </h3>
 
       {/* Current Account */}
@@ -375,21 +174,21 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend }) {
             key={month}
             className="flex justify-between mt-2 bg-indigo-50 p-3 rounded-md"
           >
-            <label>{month} Income:</label>
+            <label>{label(month)} Income:</label>
             <input
               type="number"
               value={monthlyData[month]?.income || ""}
               onChange={(e) => handleForecastChange(month, "income", e.target.value)}
               className="w-1/3 p-2 border rounded"
-              placeholder={`Enter ${month} income`}
+              placeholder={`Enter ${label(month)} income`}
             />
-            <label className="ml-4">{month} Expense:</label>
+            <label className="ml-4">{label(month)} Expense:</label>
             <input
               type="number"
               value={monthlyData[month]?.expense || ""}
               onChange={(e) => handleForecastChange(month, "expense", e.target.value)}
               className="w-1/3 p-2 border rounded"
-              placeholder={`Enter ${month} expense`}
+              placeholder={`Enter ${label(month)} expense`}
             />
           </div>
         ))}
@@ -403,12 +202,15 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend }) {
         <ul>
           {upcomingMonths.map((month) => (
             <li key={month} className="text-blue-600">
-              {month}: {forecastNextMonthDailySpend(month).toFixed(2)} AED
+              {label(month)}: {forecastNextMonthDailySpend(month).toFixed(2)} AED
             </li>
           ))}
         </ul>
       </div>
 
+      <div className="mb-4">
+        <button type="button" onClick={copyPreviousPlan} className="px-4 py-2 rounded-xl bg-indigo-100 text-indigo-800 font-bold">Copy missing plan from previous month</button>
+      </div>
       {/* Expense Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-left table-auto border-collapse">

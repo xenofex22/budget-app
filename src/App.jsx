@@ -6,6 +6,7 @@ import LoginScreen from "./LoginScreen";
 import CardManager from "./CardManager";
 import DailySpend from "./DailySpend";
 import { getBudgetPeriod } from "./budgetPeriod";
+import { activeBudgetYear } from "./monthlyPlanning.mjs";
 import {
   applyBudgetSnapshot,
   clearBudgetCache,
@@ -45,7 +46,7 @@ function resolveActiveYear(configuredYear) {
 
   // Keep historical/future manually configured years intact. For the active
   // calendar year, allow the salary-cycle cutoff to roll into next January.
-  return year === now.getFullYear() ? period.year : year;
+  return activeBudgetYear(year, period.year);
 }
 
 function BudgetApp({ accountProfile }) {
@@ -114,6 +115,21 @@ function BudgetApp({ accountProfile }) {
     };
   }, []);
 
+  useEffect(() => {
+    let lastPeriod = getBudgetPeriod();
+    const check = () => {
+      const next = getBudgetPeriod();
+      if (next.year !== lastPeriod.year || next.monthIndex !== lastPeriod.monthIndex) {
+        setSelectedYear(year => year === lastPeriod.year ? next.year : year);
+        setMonthTabsKey(value => value + 1);
+        lastPeriod = next;
+      }
+    };
+    const timer = setInterval(check, 30000);
+    window.addEventListener("focus", check);
+    return () => { clearInterval(timer); window.removeEventListener("focus", check); };
+  }, []);
+
   function handleGeneralSubmit(data) {
     localStorage.setItem(BUDGET_KEY, JSON.stringify(data));
     setGeneralData(data);
@@ -150,8 +166,9 @@ function BudgetApp({ accountProfile }) {
             onBudgetChanged={() => setMonthTabsKey((value) => value + 1)}
           />
           <MonthTabs
-            key={monthTabsKey}
+            key={`${selectedYear}-${monthTabsKey}`}
             selectedYear={selectedYear}
+            onSelectYear={setSelectedYear}
             handleBack={handleBackToGeneral}
             onOpenDailySpend={() => setCurrentView("daily")}
           />

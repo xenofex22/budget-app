@@ -4,15 +4,15 @@ export const budgetMonths = [
 ];
 
 export function getBudgetPeriod(date = new Date()) {
-  const period = new Date(date);
-  let year = period.getFullYear();
-  let monthIndex = period.getMonth();
+  const period = new Date(new Date(date).getTime() + 4 * 3600000);
+  let year = period.getUTCFullYear();
+  let monthIndex = period.getUTCMonth();
 
   // Salary is normally received around the 27th, so from the 27th onward
   // Smart Budget treats the next calendar month as the active budget period.
   // Use month-index arithmetic instead of Date#setMonth so dates such as
   // 31 August do not overflow through September into October.
-  if (period.getDate() >= 27) {
+  if (period.getUTCDate() >= 27) {
     monthIndex += 1;
     if (monthIndex === 12) {
       monthIndex = 0;
