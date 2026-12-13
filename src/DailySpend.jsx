@@ -586,17 +586,19 @@ function DailySpend({ onBack }) {
       </div>
 
       {editingDate && (
-        <form onSubmit={saveDateEdit} className="mb-6 rounded-2xl bg-white dark:bg-gray-800 p-5 shadow">
-          <h3 className="font-extrabold mb-2">Edit transaction date: {editingDate.merchant || "Purchase"}</h3>
+        <div className="fixed inset-0 flex items-center justify-center p-4 bg-black bg-opacity-50" style={{zIndex:1000}} role="dialog" aria-modal="true" aria-labelledby="editSpendDateTitle">
+        <form onSubmit={saveDateEdit} className="w-full max-w-md rounded-2xl bg-white dark:bg-gray-800 p-5 shadow-xl" style={{maxHeight:"90vh",overflowY:"auto"}}>
+          <h3 id="editSpendDateTitle" className="font-extrabold mb-2">Edit transaction date: {editingDate.merchant || "Purchase"}</h3>
           <p className="text-sm mb-3 text-gray-500">Choose the budget date (Dubai time). Future dates are allowed. The original payment timestamp is retained.</p>
           <label className="block font-semibold mb-2" htmlFor="editedSpendDate">Budget date</label>
-          <input id="editedSpendDate" type="date" required value={editingDate.date} onChange={e=>setEditingDate(prev=>({...prev,date:e.target.value}))} disabled={dateBusy} className="p-3 rounded-xl border" />
+          <input id="editedSpendDate" type="date" autoFocus required value={editingDate.date} onChange={e=>setEditingDate(prev=>({...prev,date:e.target.value}))} disabled={dateBusy} className="p-3 rounded-xl border" />
           <div className="flex gap-2 mt-3">
             <button type="submit" disabled={dateBusy} className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">{dateBusy ? "Saving…" : "Save date"}</button>
             <button type="button" disabled={dateBusy} onClick={()=>setEditingDate(null)} className="px-4 py-2 rounded-xl bg-gray-100 font-bold">Cancel</button>
           </div>
           {dateError && <p role="alert" className="mt-2 text-red-600">{dateError}</p>}
         </form>
+        </div>
       )}
 
       {error && (
@@ -806,7 +808,7 @@ function DailySpend({ onBack }) {
                       >
                         Ignore
                       </button>
-                      <button type="button" onClick={()=>beginDateEdit(item)} className="px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 font-bold">Edit date</button>
+                      <button type="button" onClick={()=>beginDateEdit(item)} aria-haspopup="dialog" className="px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 font-bold">Edit date</button>
                       <button
                         type="button"
                         onClick={() => deleteTransaction(item)}
