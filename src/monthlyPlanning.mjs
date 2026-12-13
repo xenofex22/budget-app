@@ -21,14 +21,14 @@ export function carryPlan(previous, existing) {
   const rows = Array.isArray(target.expenses) ? target.expenses : [];
   // Existing plans, including deliberately zero amounts, remain authoritative.
   // A bank-created month can contain only the live Cards row; seed other rows.
-  const hasPlanRows = rows.some(r => String(r.name || "").trim().toLowerCase() !== "cards");
+  const names = new Set(rows.map(r => String(r.name || "").trim().toLowerCase()));
   const copied = (prior.expenses || []).filter(r => String(r.name || "").trim() && String(r.name).trim().toLowerCase() !== "cards")
     .map(r => ({name:r.name, expected:Number(r.expected || 0), actual:0}));
   return {
     ...blankMonth(), ...target,
     income: target.income ?? prior.income ?? 0,
     expense: target.expense ?? prior.expense ?? 0,
-    expenses: hasPlanRows ? rows : [...rows, ...copied],
+    expenses: [...rows, ...copied.filter(r => !names.has(String(r.name).trim().toLowerCase()))],
     planInitialized: true,
   };
 }
@@ -47,7 +47,7 @@ export function loadPlanningMonths(storage, year) {
     const key=monthKey(year,i), p=monthParts(key);
     const saved=(p.year===year?current:next)[p.month];
     // Only initialize missing months. A saved month is never overwritten.
-    data[key]=saved || (prior ? carryPlan(prior) : blankMonth());
+    data[key]=saved ? {...blankMonth(), ...saved} : (prior ? carryPlan(prior) : blankMonth());
     prior=data[key];
   }
   return data;
