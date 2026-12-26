@@ -65,8 +65,38 @@ export function persistPlanningMonths(storage, data, year) {
     if(storage.getItem(k)!==json) storage.setItem(k,json);
   }
 }
-export function daysUntilBudgetCutoff(key, date=new Date()) {
+function calendarDaysUntilBudgetCutoff(key, date) {
   const p=monthParts(key);
   const today=new Date(date.getTime()+4*3600000);
-  return Math.max(1,Math.round((Date.UTC(p.year,p.index,27)-Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),today.getUTCDate()))/86400000));
+  return Math.max(0,Math.round((Date.UTC(p.year,p.index,27)-Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),today.getUTCDate()))/86400000));
+}
+
+
+export function daysUntilBudgetCutoff(key, date=new Date()) {
+  return Math.max(1, calendarDaysUntilBudgetCutoff(key, date));
+}
+
+// The 27th is the salary rollover day, not an additional forecast spending day.
+// Keep the calendar year's December balance visible after its cutoff, without
+// counting next year's January budget or inventing a remaining spending day.
+export function yearEndProjection(storage, period, forecastAverage, now=new Date()) {
+  const year = new Date(now.getTime() + 4 * 3600000).getUTCFullYear();
+  const activeIndex = period.year > year ? 11 : period.monthIndex;
+  const monthly = readYear(storage, year);
+  const activeMonth = monthly[months[activeIndex]] || {};
+  const expected = (activeMonth.expenses || []).reduce(
+    (sum, item) => sum + Number(item.expected || 0), 0
+  );
+  let forecastBalance = Number(activeMonth.current || 0) - expected;
+  for (let i = activeIndex + 1; i <= 11; i += 1) {
+    forecastBalance += Number(monthly[months[i]]?.income || 0) -
+      Number(monthly[months[i]]?.expense || 0);
+  }
+
+  const daysRemaining = calendarDaysUntilBudgetCutoff(monthKey(year, 11), now);
+  return {
+    daysRemaining,
+    dailyAllowance: daysRemaining > 0 ? forecastBalance / daysRemaining : null,
+    projectedAdditionalSaving: forecastBalance - forecastAverage * daysRemaining,
+  };
 }
