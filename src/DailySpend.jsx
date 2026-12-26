@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { getBudgetPeriod } from "./budgetPeriod";
+import { yearEndProjection } from "./monthlyPlanning.mjs";
 import SpendDashboard from "./SpendDashboard";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -158,58 +159,6 @@ function downloadCycleCsv(cycle, items) {
   URL.revokeObjectURL(url);
 }
 
-function getDecemberForecastAllowance(now = new Date()) {
-  const period = getBudgetPeriod(now);
-  const calendarYear = dateOnly(now).getFullYear();
-
-  // Until 26 December, use the same active salary-cycle month as Monthly Budget.
-  // From 27 December onward getBudgetPeriod rolls to January, but the year-end
-  // card must still refer to the current calendar year's December position.
-  const selectedYear = Math.min(period.year, calendarYear);
-  const selectedMonthIndex = period.year > calendarYear ? 11 : period.monthIndex;
-  const selectedMonth = period.year > calendarYear ? "December" : period.month;
-
-  let monthly = {};
-  try {
-    monthly = JSON.parse(localStorage.getItem(`monthlyData_${selectedYear}`) || "{}");
-  } catch {
-    monthly = {};
-  }
-
-  const activeMonth = monthly?.[selectedMonth] || {};
-  const activeExpected = (activeMonth.expenses || []).reduce(
-    (sum, item) => sum + Number(item.expected || 0),
-    0
-  );
-
-  // This mirrors MonthTabs.forecastNextMonthDailySpend("December"):
-  // start from the active month's remaining balance, then carry every future
-  // month's forecast income/expense through December.
-  let forecastBalance = Number(activeMonth.current || 0) - activeExpected;
-
-  for (let i = selectedMonthIndex + 1; i <= 11; i += 1) {
-    const monthName = [
-      "January", "February", "March", "April", "May", "June",
-      "July", "August", "September", "October", "November", "December",
-    ][i];
-    forecastBalance +=
-      Number(monthly?.[monthName]?.income || 0) -
-      Number(monthly?.[monthName]?.expense || 0);
-  }
-
-  const target = new Date(calendarYear, 11, 27);
-  const daysLeft = Math.max(
-    1,
-    Math.ceil(
-      (Date.UTC(target.getFullYear(), target.getMonth(), target.getDate()) -
-        Date.UTC(dateOnly(now).getFullYear(), dateOnly(now).getMonth(), dateOnly(now).getDate())) /
-        DAY_MS
-    )
-  );
-
-  return forecastBalance / daysLeft;
-}
-
 function DailySpend({ onBack }) {
   const [transactions, setTransactions] = useState([]);
   const [rules, setRules] = useState({});
@@ -244,7 +193,6 @@ function DailySpend({ onBack }) {
 
   const currency = general.currency || "AED";
   const startingEstimate = Number(general.dailySpendTarget ?? 450);
-  const dailyAllowance = getDecemberForecastAllowance();
 
   async function load({ silent = false } = {}) {
     if (!silent) setLoading(true);
@@ -529,10 +477,8 @@ function DailySpend({ onBack }) {
     .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0));
 
   const largestCompletedTransactions = completedWindowTransactions.slice(0, 10);
-  const yearEnd = new Date(today.getFullYear(), 11, 27);
-  const daysRemaining = daysBetweenInclusive(today, yearEnd);
-  const projectedAdditionalSaving =
-    (dailyAllowance - forecastAverage) * daysRemaining;
+  const { daysRemaining, dailyAllowance, projectedAdditionalSaving } =
+    yearEndProjection(localStorage, getBudgetPeriod(now), forecastAverage, now);
 
   const todaySpend = dailyTransactions.reduce((sum, item) => {
     const when = dateOnly(new Date(item.occurredAt));
@@ -632,16 +578,22 @@ function DailySpend({ onBack }) {
             {formatMoney(projectedAdditionalSaving, currency)}
           </div>
           <div className="mt-4 text-sm font-semibold text-white/90">
-            {formatMoney(dailyAllowance, currency)} December daily allowance
-            {" · "}
-            {formatMoney(forecastAverage, currency)} forecast daily spend
-            {" · "}
-            {daysRemaining} days left
+            {daysRemaining > 0 ? (
+              <>
+                {formatMoney(dailyAllowance, currency)} December daily allowance
+                {" · "}
+                {formatMoney(forecastAverage, currency)} forecast daily spend
+                {" · "}
+                {daysRemaining} {daysRemaining === 1 ? "day" : "days"} left
+              </>
+            ) : "December budget cutoff reached · 0 days left"}
           </div>
           <div className="mt-2 text-xs text-white/75">
-            {completedDays >= 7
-              ? `Forecast uses your actual ${completedDays}-day average.`
-              : `Using your starting estimate until 7 completed tracking days are available.`}
+            {daysRemaining === 0
+              ? "Showing the December remaining balance with no further spending forecast."
+              : completedDays >= 7
+                ? `Forecast uses your actual ${completedDays}-day average.`
+                : `Using your starting estimate until 7 completed tracking days are available.`}
           </div>
         </div>
 
@@ -932,3 +884,4 @@ function DailySpend({ onBack }) {
 }
 
 export default DailySpend;
+
