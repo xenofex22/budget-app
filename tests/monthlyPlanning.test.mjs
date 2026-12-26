@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {activeBudgetYear,monthKey,loadPlanningMonths,persistPlanningMonths,carryPlan} from "../src/monthlyPlanning.mjs";
+import {activeBudgetYear,monthKey,loadPlanningMonths,persistPlanningMonths,carryPlan,yearEndProjection,daysUntilBudgetCutoff} from "../src/monthlyPlanning.mjs";
 const source=readFileSync(new URL("../src/budgetPeriod.js",import.meta.url),"utf8");
 const {getBudgetPeriod}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
 test("Dubai salary-year cutoff remains correct across New Year and future years",()=>{
@@ -26,4 +26,51 @@ test("copy missing plan preserves existing balances and rows",()=>{
  const existing={current:420,income:0,expenses:[{name:"Rent",expected:80,actual:10}]};
  const result=carryPlan({current:800,income:900,expense:200,expenses:[{name:"Rent",expected:90,actual:40},{name:"Internet",expected:20,actual:10}]},existing);
  assert.equal(result.current,420);assert.equal(result.income,0);assert.deepEqual(result.expenses,[existing.expenses[0],{name:"Internet",expected:20,actual:0}]);
+});
+
+
+test("26 December: one remaining day, not two, and January preview is excluded", () => {
+  const data = new Map([
+    ["monthlyData_2026", JSON.stringify({December: {current: 17000, expenses: [{expected: 1000}]}})],
+    ["monthlyData_2027", JSON.stringify({January: {current: 50000, income: 30000, expense: 1000}})],
+  ]);
+  const storage = {getItem: key => data.get(key) ?? null};
+  const now = new Date("2026-12-26T19:59:59Z");
+  const result = yearEndProjection(storage, getBudgetPeriod(now), 450, now);
+  assert.equal(daysUntilBudgetCutoff("2026:December", now), 1);
+  assert.deepEqual(result, {daysRemaining: 1, dailyAllowance: 16000, projectedAdditionalSaving: 15550});
+});
+
+test("projection uses the same day count as monthly budget before cutoff", () => {
+  const storage = {getItem: () => JSON.stringify({
+    November: {current: 10000, expenses: [{expected: 1000}]},
+    December: {income: 8000, expense: 2000},
+  })};
+  const now = new Date("2026-11-25T12:00:00Z");
+  const result = yearEndProjection(storage, getBudgetPeriod(now), 300, now);
+  assert.equal(result.daysRemaining, 32);
+  assert.equal(result.dailyAllowance, 15000 / 32);
+  assert.equal(result.projectedAdditionalSaving, 15000 - 300 * 32);
+});
+
+test("27 December Dubai midnight through year-end: no extra spending day or January double count", () => {
+  const storage = {getItem: key => key === "monthlyData_2026"
+    ? JSON.stringify({December: {current: 16000}})
+    : JSON.stringify({January: {current: 90000}})};
+  for (const stamp of ["2026-12-26T20:00:00Z", "2026-12-30T20:00:00Z"]) {
+    const now = new Date(stamp);
+    assert.equal(getBudgetPeriod(now).year, 2027);
+    assert.deepEqual(yearEndProjection(storage, getBudgetPeriod(now), 450, now),
+      {daysRemaining: 0, dailyAllowance: null, projectedAdditionalSaving: 16000});
+  }
+});
+
+test("New Year's Day uses new calendar year and excludes the following January", () => {
+  const storage = {getItem: key => key === "monthlyData_2027"
+    ? JSON.stringify({January: {current: 10000}, December: {income: 5000}})
+    : JSON.stringify({December: {current: 999999}, January: {current: 999999}})};
+  const now = new Date("2026-12-31T20:00:00Z");
+  const result = yearEndProjection(storage, getBudgetPeriod(now), 30, now);
+  assert.equal(result.daysRemaining, 360);
+  assert.equal(result.projectedAdditionalSaving, 15000 - 360 * 30);
 });
