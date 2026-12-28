@@ -77,24 +77,25 @@ export function daysUntilBudgetCutoff(key, date=new Date()) {
 }
 
 // The 27th is the salary rollover day, not an additional forecast spending day.
-// Keep the calendar year's December balance visible after its cutoff, without
-// counting next year's January budget or inventing a remaining spending day.
+// Follow the active salary-budget year, including the 27 December rollover.
+// Use the same read-only planning defaults as Monthly Budget.
 export function yearEndProjection(storage, period, forecastAverage, now=new Date()) {
-  const year = new Date(now.getTime() + 4 * 3600000).getUTCFullYear();
-  const activeIndex = period.year > year ? 11 : period.monthIndex;
-  const monthly = readYear(storage, year);
-  const activeMonth = monthly[months[activeIndex]] || {};
+  const year = period.year;
+  const activeIndex = period.monthIndex;
+  const monthly = loadPlanningMonths(storage, year);
+  const activeMonth = monthly[monthKey(year, activeIndex)] || {};
   const expected = (activeMonth.expenses || []).reduce(
     (sum, item) => sum + Number(item.expected || 0), 0
   );
   let forecastBalance = Number(activeMonth.current || 0) - expected;
   for (let i = activeIndex + 1; i <= 11; i += 1) {
-    forecastBalance += Number(monthly[months[i]]?.income || 0) -
-      Number(monthly[months[i]]?.expense || 0);
+    forecastBalance += Number(monthly[monthKey(year, i)]?.income || 0) -
+      Number(monthly[monthKey(year, i)]?.expense || 0);
   }
 
   const daysRemaining = calendarDaysUntilBudgetCutoff(monthKey(year, 11), now);
   return {
+    year,
     daysRemaining,
     dailyAllowance: daysRemaining > 0 ? forecastBalance / daysRemaining : null,
     projectedAdditionalSaving: forecastBalance - forecastAverage * daysRemaining,
