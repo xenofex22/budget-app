@@ -27,7 +27,7 @@ export default function SpendDashboard({ transactions, loading, currency: prefer
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
   const completedThrough = yesterday.toISOString().slice(0, 10);
   const currentCycle = budgetCycleForDate(today);
-  const [period, setPeriod] = useState(currentCycle.key);
+  const [period, setPeriod] = useState('current');
   const [currency, setCurrency] = useState(preferredCurrency);
   const [startDate, setStartDate] = useState(currentCycle.start);
   const [endDate, setEndDate] = useState(today);
@@ -41,7 +41,8 @@ export default function SpendDashboard({ transactions, loading, currency: prefer
     return [...result.values()].sort((a, b) => b.key.localeCompare(a.key));
   }, [mapped, currentCycle.key, currentCycle.start, currentCycle.end, currentCycle.label]);
   const currencies = [...new Set([preferredCurrency, ...mapped.map(row => row.currency)])].sort();
-  const cycle = cycles.find(item => item.key === period);
+  const selectedPeriod = period === 'current' ? currentCycle.key : period;
+  const cycle = cycles.find(item => item.key === selectedPeriod);
   const start = period === 'all' ? '' : period === 'custom' ? startDate : cycle?.start || '';
   const end = period === 'all' ? '' : period === 'custom' ? endDate : cycle?.key === currentCycle.key ? today : cycle?.end || '';
   const invalidRange = period === 'custom' && (!start || !end || start > end);
@@ -76,7 +77,7 @@ export default function SpendDashboard({ transactions, loading, currency: prefer
   }
   function exportCsv() {
     const url = URL.createObjectURL(new Blob([breakdownCsv(tableRows)], { type: 'text/csv;charset=utf-8' }));
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `daily-spend-breakdown-${period}-${currency}.csv`;
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `daily-spend-breakdown-${selectedPeriod}-${currency}.csv`;
     document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
   }
 
@@ -86,7 +87,7 @@ export default function SpendDashboard({ transactions, loading, currency: prefer
       <button type="button" onClick={exportCsv} disabled={!tableRows.length || invalidRange || loading || review.loading || Boolean(review.error)}>Download breakdown CSV</button>
     </div>
     <div className="spend-filters">
-      <label>Period<select value={period} onChange={e => changeScope(() => setPeriod(e.target.value))}>
+      <label>Period<select value={selectedPeriod} onChange={e => changeScope(() => setPeriod(e.target.value === currentCycle.key ? 'current' : e.target.value))}>
         {cycles.map(item => <option key={item.key} value={item.key}>{item.label} cycle</option>)}
         <option value="all">All available dates</option><option value="custom">Custom dates</option>
       </select></label>

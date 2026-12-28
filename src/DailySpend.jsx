@@ -161,6 +161,7 @@ function downloadCycleCsv(cycle, items) {
 
 function DailySpend({ onBack }) {
   const [transactions, setTransactions] = useState([]);
+  const [budgetDay, setBudgetDay] = useState(() => dateOnly(new Date()).getTime());
   const [rules, setRules] = useState({});
   const [settings, setSettings] = useState({});
   const [tab, setTab] = useState("pending");
@@ -234,6 +235,7 @@ function DailySpend({ onBack }) {
 
     async function refresh() {
       if (disposed) return;
+      setBudgetDay(dateOnly(new Date()).getTime());
       await load({ silent: true });
     }
 
@@ -375,7 +377,7 @@ function DailySpend({ onBack }) {
 
   const completedCycles = useMemo(() => {
     const grouped = new Map();
-    const today = dateOnly(new Date());
+    const today = new Date(budgetDay);
 
     analysisTransactions.forEach((item) => {
       const cycle = cycleForDate(item.occurredAt);
@@ -388,7 +390,7 @@ function DailySpend({ onBack }) {
     });
 
     return Array.from(grouped.values()).sort((a, b) => b.end - a.end);
-  }, [analysisTransactions]);
+  }, [analysisTransactions, budgetDay]);
 
   function markCycleDownloaded(cycle) {
     downloadCycleCsv(cycle, cycle.transactions);
@@ -477,7 +479,7 @@ function DailySpend({ onBack }) {
     .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0));
 
   const largestCompletedTransactions = completedWindowTransactions.slice(0, 10);
-  const { daysRemaining, dailyAllowance, projectedAdditionalSaving } =
+  const { year: forecastYear, daysRemaining, dailyAllowance, projectedAdditionalSaving } =
     yearEndProjection(localStorage, getBudgetPeriod(now), forecastAverage, now);
 
   const todaySpend = dailyTransactions.reduce((sum, item) => {
@@ -572,7 +574,7 @@ function DailySpend({ onBack }) {
       <section className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <div className="md:col-span-2 rounded-3xl bg-gradient-to-br from-indigo-600 to-purple-700 text-white p-6 shadow-xl">
           <div className="text-sm font-extrabold uppercase tracking-wide text-white/75">
-            Until 27 December
+            Until 27 December {forecastYear}
           </div>
           <div className="mt-2 text-4xl font-extrabold">
             {formatMoney(projectedAdditionalSaving, currency)}
