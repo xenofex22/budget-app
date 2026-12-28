@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { getBudgetPeriod } from "./budgetPeriod";
-import { monthKey, monthParts, monthLabel, loadPlanningMonths, persistPlanningMonths, daysUntilBudgetCutoff, carryPlan, readYear } from "./monthlyPlanning.mjs";
+import { monthKey, monthParts, monthLabel, loadPlanningMonths, persistPlanningMonths, daysUntilBudgetCutoff, carryPlan, readYear, forecastBalanceForMonths } from "./monthlyPlanning.mjs";
 
 function MonthTabs({ handleBack, selectedYear, onOpenDailySpend, onSelectYear }) {
   const budgetPeriod = getBudgetPeriod();
@@ -68,17 +68,7 @@ function MonthTabs({ handleBack, selectedYear, onOpenDailySpend, onSelectYear })
   };
 
   const forecastNextMonthDailySpend = (month) => {
-    const currentBalance = calculateRemainingBalance(selectedMonth);
-    const selectedIndex = months.indexOf(selectedMonth);
-    const targetIndex = months.indexOf(month);
-
-    let forecastBalance = currentBalance;
-    for (let i = selectedIndex + 1; i <= targetIndex; i++) {
-      const m = months[i];
-      const inc = Number(monthlyData[m]?.income || 0);
-      const exp = Number(monthlyData[m]?.expense || 0);
-      forecastBalance += inc - exp;
-    }
+    const { forecastBalance } = forecastBalanceForMonths(monthlyData, selectedMonth, month);
 
     const daysLeft = calculateDaysLeft(month);
     return daysLeft > 0 ? forecastBalance / daysLeft : 0;

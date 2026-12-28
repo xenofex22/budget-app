@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { getBudgetPeriod } from "./budgetPeriod";
-import { yearEndProjection } from "./monthlyPlanning.mjs";
+import { yearEndForecastDetails, compareYearEndSavings, monthLabel } from "./monthlyPlanning.mjs";
 import SpendDashboard from "./SpendDashboard";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -162,6 +162,10 @@ function downloadCycleCsv(cycle, items) {
 function DailySpend({ onBack }) {
   const [transactions, setTransactions] = useState([]);
   const [budgetDay, setBudgetDay] = useState(() => dateOnly(new Date()).getTime());
+  const [closedYears, setClosedYears] = useState(null);
+  const [closedYearsError, setClosedYearsError] = useState("");
+  const [closedYearsRetry, setClosedYearsRetry] = useState(0);
+  const activeYear = getBudgetPeriod(new Date()).year;
   const [rules, setRules] = useState({});
   const [settings, setSettings] = useState({});
   const [tab, setTab] = useState("pending");
@@ -194,6 +198,19 @@ function DailySpend({ onBack }) {
 
   const currency = general.currency || "AED";
   const startingEstimate = Number(general.dailySpendTarget ?? 450);
+
+  useEffect(() => {
+    let disposed = false;
+    setClosedYearsError("");
+    fetch("/api/year-end-savings", { method: "POST", credentials: "same-origin", cache: "no-store" })
+      .then(response => {
+        if (!response.ok) throw new Error("Could not load closed-year savings.");
+        return response.json();
+      })
+      .then(data => { if (!disposed) setClosedYears(data.records || []); })
+      .catch(err => { if (!disposed) setClosedYearsError(err.message); });
+    return () => { disposed = true; };
+  }, [activeYear, closedYearsRetry]);
 
   async function load({ silent = false } = {}) {
     if (!silent) setLoading(true);
@@ -479,8 +496,9 @@ function DailySpend({ onBack }) {
     .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0));
 
   const largestCompletedTransactions = completedWindowTransactions.slice(0, 10);
-  const { year: forecastYear, daysRemaining, dailyAllowance, projectedAdditionalSaving } =
-    yearEndProjection(localStorage, getBudgetPeriod(now), forecastAverage, now);
+  const projection = yearEndForecastDetails(localStorage, getBudgetPeriod(now), forecastAverage, now);
+  const { year: forecastYear, daysRemaining, dailyAllowance, projectedAdditionalSaving } = projection;
+  const { prior: priorYearClose, netChange } = compareYearEndSavings(closedYears || [], forecastYear, projectedAdditionalSaving, currency);
 
   const todaySpend = dailyTransactions.reduce((sum, item) => {
     const when = dateOnly(new Date(item.occurredAt));
@@ -574,7 +592,7 @@ function DailySpend({ onBack }) {
       <section className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <div className="md:col-span-2 rounded-3xl bg-gradient-to-br from-indigo-600 to-purple-700 text-white p-6 shadow-xl">
           <div className="text-sm font-extrabold uppercase tracking-wide text-white/75">
-            Until 27 December {forecastYear}
+            Projected balance · 27 December {forecastYear}
           </div>
           <div className="mt-2 text-4xl font-extrabold">
             {formatMoney(projectedAdditionalSaving, currency)}
@@ -619,6 +637,77 @@ function DailySpend({ onBack }) {
             {completedDays} completed tracking day{completedDays === 1 ? "" : "s"}, including zero-spend days.
           </div>
         </div>
+      </section>
+
+      <section className="mb-6 rounded-3xl bg-white dark:bg-gray-800 p-4 sm:p-6 shadow">
+        <h3 className="text-lg font-extrabold text-indigo-700 dark:text-indigo-300">Yearly savings</h3>
+        <p className="mt-1 text-sm text-gray-500">Closed financial years are saved separately from the live forecast.</p>
+        {closedYearsError ? (
+          <p role="alert" className="mt-3 text-sm text-red-600">{closedYearsError} <button type="button" className="underline" onClick={() => setClosedYearsRetry(n => n + 1)}>Retry</button></p>
+        ) : closedYears === null ? (
+          <p role="status" className="mt-3 text-sm text-gray-500">Loading closed financial years…</p>
+        ) : (
+          <div className="mt-3 divide-y dark:divide-gray-700">
+            {closedYears.length === 0 && <p className="py-3 text-sm text-gray-500">No saved December closing budget is available yet.</p>}
+            {closedYears.map(row => (
+              <div key={row.year} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <div>
+                  <div className="font-bold">{row.year} · Closed</div>
+                  <div className="text-xs text-gray-500">Recorded December balance after expected expenses · 27 Dec cutoff</div>
+                </div>
+                <strong className="text-lg tabular-nums text-gray-800 dark:text-gray-100">{formatMoney(row.amount, row.currency)}</strong>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="mt-3 rounded-xl bg-indigo-50 dark:bg-gray-700 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-bold text-indigo-700 dark:text-indigo-300">{forecastYear} · Projected closing balance</div>
+              <div className="text-xs text-gray-500 dark:text-gray-300">Includes the current account balance and remaining forecasts</div>
+            </div>
+            <strong className="text-xl text-indigo-700 dark:text-indigo-300">{formatMoney(projectedAdditionalSaving, currency)}</strong>
+          </div>
+          {priorYearClose && (
+            <div className="mt-3 border-t border-indigo-200 dark:border-gray-600 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-bold">{forecastYear} projected new savings</span>
+                <strong className="tabular-nums">{formatMoney(netChange, currency)}</strong>
+              </div>
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">Projected closing balance minus the prior year’s recorded closing balance. Assumes savings carry forward in the same account. Transfers to another account are not tracked by this calculation.</p>
+            </div>
+          )}
+        </div>
+        <details className="mt-4">
+          <summary className="cursor-pointer font-bold text-indigo-700 dark:text-indigo-300">Check {forecastYear} forecast calculation</summary>
+          <div className="mt-3 space-y-2 text-sm">
+            {[
+              [projection.activeMonth + " current account", projection.currentBalance],
+              ["Less remaining expected expenses", -projection.expectedExpenses],
+              ["Plus later months’ forecast income", projection.futureIncome],
+              ["Less later months’ forecast expenses", -projection.futureExpenses],
+              ["Less forecast daily spend (" + daysRemaining + " days)", -projection.forecastDailySpend],
+            ].map(([label, value]) => (
+              <div key={label} className="flex justify-between gap-3"><span>{label}</span><span className="tabular-nums whitespace-nowrap">{formatMoney(value, currency)}</span></div>
+            ))}
+            <div className="flex justify-between gap-3 font-extrabold border-t pt-2"><span>Projected closing balance</span><span>{formatMoney(projectedAdditionalSaving, currency)}</span></div>
+            {!projection.hasSavedCurrent && <p className="text-amber-700 dark:text-amber-300">No active-month current account balance has been saved. Enter or sync the balance for a reliable forecast.</p>}
+            <p className="text-xs text-gray-500">The active month’s forecast salary is not added again: its live current account already represents the starting balance. The following January preview is excluded.</p>
+            {projection.futureMonths.length > 0 && <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead><tr className="border-b"><th className="py-2">Month</th><th className="text-right">Income</th><th className="text-right">Expenses</th><th className="text-right">Net</th></tr></thead>
+                <tbody>{projection.futureMonths.map(row => (
+                  <tr key={row.key} className="border-b border-gray-100 dark:border-gray-700">
+                    <td className="py-2">{monthLabel(row.key, forecastYear)}{row.inherited && <span className="ml-1 text-xs text-gray-500">(carried plan)</span>}</td>
+                    <td className="text-right whitespace-nowrap">{formatMoney(row.income, currency)}</td>
+                    <td className="text-right whitespace-nowrap">{formatMoney(row.expense, currency)}</td>
+                    <td className="text-right whitespace-nowrap">{formatMoney(row.income - row.expense, currency)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>}
+          </div>
+        </details>
       </section>
 
       <form
