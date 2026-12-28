@@ -76,28 +76,62 @@ export function daysUntilBudgetCutoff(key, date=new Date()) {
   return Math.max(1, calendarDaysUntilBudgetCutoff(key, date));
 }
 
-// The 27th is the salary rollover day, not an additional forecast spending day.
-// Follow the active salary-budget year, including the 27 December rollover.
-// Use the same read-only planning defaults as Monthly Budget.
-export function yearEndProjection(storage, period, forecastAverage, now=new Date()) {
-  const year = period.year;
-  const activeIndex = period.monthIndex;
-  const monthly = loadPlanningMonths(storage, year);
-  const activeMonth = monthly[monthKey(year, activeIndex)] || {};
-  const expected = (activeMonth.expenses || []).reduce(
-    (sum, item) => sum + Number(item.expected || 0), 0
+// Shared with Monthly Budget: the active account is already the live balance.
+// Only later months contribute forecast income and expense.
+export function forecastBalanceForMonths(planning, activeKey, targetKey) {
+  const active = monthParts(activeKey);
+  const target = monthParts(targetKey);
+  const activeMonth = planning[activeKey] || {};
+  const currentBalance = Number(activeMonth.current || 0);
+  const expectedExpenses = (activeMonth.expenses || []).reduce(
+    (sum, row) => sum + Number(row.expected || 0), 0
   );
-  let forecastBalance = Number(activeMonth.current || 0) - expected;
-  for (let i = activeIndex + 1; i <= 11; i += 1) {
-    forecastBalance += Number(monthly[monthKey(year, i)]?.income || 0) -
-      Number(monthly[monthKey(year, i)]?.expense || 0);
+  const futureMonths = [];
+  const count = (target.year - active.year) * 12 + target.index - active.index;
+  for (let i = 1; i <= count; i++) {
+    const key = monthKey(active.year, active.index + i);
+    const month = planning[key] || {};
+    futureMonths.push({key, income: Number(month.income || 0), expense: Number(month.expense || 0)});
   }
+  const futureIncome = futureMonths.reduce((sum, month) => sum + month.income, 0);
+  const futureExpenses = futureMonths.reduce((sum, month) => sum + month.expense, 0);
+  return { currentBalance, expectedExpenses, futureIncome, futureExpenses, futureMonths,
+    forecastBalance: currentBalance - expectedExpenses + futureIncome - futureExpenses };
+}
 
-  const daysRemaining = calendarDaysUntilBudgetCutoff(monthKey(year, 11), now);
+// The 27th is the salary rollover day, not an additional forecast spending day.
+export function yearEndForecastDetails(storage, period, forecastAverage, now=new Date()) {
+  const year = period.year;
+  const activeKey = monthKey(year, period.monthIndex);
+  const targetKey = monthKey(year, 11);
+  const monthly = loadPlanningMonths(storage, year);
+  const saved = readYear(storage, year);
+  const balance = forecastBalanceForMonths(monthly, activeKey, targetKey);
+  const daysRemaining = calendarDaysUntilBudgetCutoff(targetKey, now);
+  const forecastDailySpend = forecastAverage * daysRemaining;
+  const savedCurrent = saved[period.month]?.current;
   return {
+    ...balance,
     year,
+    activeMonth: period.month,
+    hasSavedCurrent: savedCurrent != null && savedCurrent !== "" && Number.isFinite(Number(savedCurrent)),
+    futureMonths: balance.futureMonths.map(row => ({...row, inherited: !saved[monthParts(row.key).month]})),
     daysRemaining,
-    dailyAllowance: daysRemaining > 0 ? forecastBalance / daysRemaining : null,
-    projectedAdditionalSaving: forecastBalance - forecastAverage * daysRemaining,
+    dailyAllowance: daysRemaining > 0 ? balance.forecastBalance / daysRemaining : null,
+    forecastDailySpend,
+    projectedAdditionalSaving: balance.forecastBalance - forecastDailySpend,
   };
+}
+
+export function yearEndProjection(storage, period, forecastAverage, now=new Date()) {
+  const {year, daysRemaining, dailyAllowance, projectedAdditionalSaving} =
+    yearEndForecastDetails(storage, period, forecastAverage, now);
+  return {year, daysRemaining, dailyAllowance, projectedAdditionalSaving};
+}
+
+// The closing balance might already be carried into the active bank account.
+// The difference is comparable balance growth, not an assumption about transfers.
+export function compareYearEndSavings(closedYears, forecastYear, projectedBalance, currency) {
+  const prior = closedYears.find(row => row.year === forecastYear - 1 && row.currency === currency);
+  return { prior: prior || null, netChange: prior ? projectedBalance - prior.amount : null };
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {activeBudgetYear,monthKey,loadPlanningMonths,persistPlanningMonths,carryPlan,yearEndProjection,daysUntilBudgetCutoff} from "../src/monthlyPlanning.mjs";
+import {activeBudgetYear,monthKey,loadPlanningMonths,persistPlanningMonths,carryPlan,yearEndProjection,daysUntilBudgetCutoff,yearEndForecastDetails,forecastBalanceForMonths,compareYearEndSavings} from "../src/monthlyPlanning.mjs";
 const source=readFileSync(new URL("../src/budgetPeriod.js",import.meta.url),"utf8");
 const {getBudgetPeriod}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
 test("Dubai salary-year cutoff remains correct across New Year and future years",()=>{
@@ -97,4 +97,35 @@ test("New Year's Day uses new calendar year and excludes the following January",
   const result = yearEndProjection(storage, getBudgetPeriod(now), 30, now);
   assert.equal(result.daysRemaining, 360);
   assert.equal(result.projectedAdditionalSaving, 15000 - 360 * 30);
+});
+
+test("reconcile all later months, preserve saved zeroes, and exclude active salary and next January", () => {
+  const monthly = {January: {current: 15000, income: 99999, expense: 99999, expenses: [{expected: 2000, actual: 9999}]}};
+  // Distinct values make skipping or repeating any month detectable.
+  for (let i=1; i<=11; i++) {
+    monthly[monthKey(2027,i).split(":")[1]] = {income: 1000*i, expense: i*200};
+  }
+  monthly.June = {income: 0, expense: 0};
+  const storage = {getItem: key => key==="monthlyData_2027" ? JSON.stringify(monthly)
+    : key==="monthlyData_2028" ? JSON.stringify({January:{income:999999,expense:1}}) : null};
+  const now = new Date("2026-12-27T20:00:00Z");
+  const projection = yearEndForecastDetails(storage, getBudgetPeriod(now), 50, now);
+  assert.equal(projection.currentBalance, 15000);
+  assert.equal(projection.expectedExpenses, 2000);
+  assert.equal(projection.futureMonths.length, 11);
+  assert.equal(projection.futureIncome, 61000);
+  assert.equal(projection.futureExpenses, 12200);
+  assert.equal(projection.forecastDailySpend, 50*364);
+  assert.equal(projection.projectedAdditionalSaving, 43600);
+  const monthlyView = loadPlanningMonths(storage, 2027);
+  assert.equal(forecastBalanceForMonths(monthlyView,"2027:January","2027:December").forecastBalance, projection.forecastBalance);
+  assert.equal(projection.futureMonths.find(row=>row.key==="2027:June").inherited,false);
+});
+
+test("new annual savings is the increase from the prior closing balance, not double counted", () => {
+  const records = [{year:2026, amount:12000, currency:"AED"},{year:2025, amount:5000, currency:"AED"}];
+  assert.deepEqual(compareYearEndSavings(records,2027,42000,"AED"), {prior:records[0], netChange:30000});
+  assert.equal(compareYearEndSavings(records,2027,10000,"AED").netChange,-2000);
+  assert.equal(compareYearEndSavings(records,2027,42000,"USD").netChange,null);
+  assert.equal(compareYearEndSavings(records,2028,42000,"AED").netChange,null);
 });
